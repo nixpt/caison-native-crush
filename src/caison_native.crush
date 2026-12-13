@@ -1,0 +1,584 @@
+// caison_native.crush -- a CAISON parser in modern Crush (2026-12-13, crush 0.13.0)
+//
+// CAISON (Crush AI-native Semantic Object Notation, SPEC v1.0) is JSON-shaped
+// config plus four primitives: semantic keys, confidence, annotations and
+// synthesized values.
+//
+// Unlike the 2026-10-04 single-pass parser (which spliced JSON strings), this
+// one parses into native Crush values and projects with json.stringify:
+//   parse(src) -> {"version": "1.0", "value": <projection>}
+//
+// Run a document:   crush-run run -L . caison_native.crush --cap io.print
+// The embedded demo at the bottom prints its own projection.
+
+struct Parser { src: String, pos: Int, n: Int }
+
+impl Parser {
+    fn new(src) {
+        return Parser { src: src, pos: 0, n: len(src) }
+    }
+
+    // len() counts bytes but char_at counts characters, so "" is the EOF test.
+    fn peek(self) {
+        return str.char_at(self.src, self.pos)
+    }
+
+    fn next(self) {
+        let c = self.peek()
+        if c != "" {
+            self.pos = self.pos + 1
+        }
+        return c
+    }
+
+    fn skip_inline(self) {
+        while self.pos < self.n {
+            let c = self.peek()
+            if c == " " or c == "\t" {
+                self.pos = self.pos + 1
+            } else {
+                return null
+            }
+        }
+        return null
+    }
+
+    fn skip_ws(self) {
+        while self.pos < self.n {
+            let c = self.peek()
+            if c == " " or c == "\t" or c == "\n" or c == "\r" {
+                self.pos = self.pos + 1
+            } else if c == "#" {
+                while self.pos < self.n and self.peek() != "\n" {
+                    self.pos = self.pos + 1
+                }
+            } else {
+                return null
+            }
+        }
+        return null
+    }
+
+    fn error(self, msg) {
+        let line = 1
+        let col = 1
+        let i = 0
+        while i < self.pos {
+            if str.char_at(self.src, i) == "\n" {
+                line = line + 1
+                col = 1
+            } else {
+                col = col + 1
+            }
+            i = i + 1
+        }
+        throw "line " + line + ", col " + col + ": " + msg
+    }
+
+    fn parse_string(self) {
+        self.next() // opening quote
+        let out = ""
+        while true {
+            let c = self.next()
+            if c == "" {
+                self.error("Unclosed string")
+            }
+            if c == "\"" {
+                return out
+            }
+            if c == "\\" {
+                let e = self.next()
+                if e == "" {
+                    self.error("Unclosed string")
+                } else if e == "n" {
+                    out = out + conv.chr(10)
+                } else if e == "t" {
+                    out = out + conv.chr(9)
+                } else if e == "b" {
+                    out = out + conv.chr(8)
+                } else if e == "f" {
+                    out = out + conv.chr(12)
+                } else if e == "r" {
+                    out = out + conv.chr(13)
+                } else if e == "\"" {
+                    out = out + "\""
+                } else if e == "\\" {
+                    out = out + "\\"
+                } else if e == "/" {
+                    out = out + "/"
+                } else {
+                    self.error("bad escape: \\" + e)
+                }
+            } else {
+                out = out + c
+            }
+        }
+        return out
+    }
+
+    // All CAISON numbers are IEEE-754 doubles (SPEC 2.3).
+    fn parse_number(self) {
+        let raw = ""
+        if self.peek() == "-" {
+            raw = raw + self.next()
+        }
+        if not is_digit(self.peek()) {
+            self.error("expected a number")
+        }
+        while is_digit(self.peek()) {
+            raw = raw + self.next()
+        }
+        if self.peek() == "." {
+            raw = raw + self.next()
+            while is_digit(self.peek()) {
+                raw = raw + self.next()
+            }
+        }
+        if self.peek() == "e" or self.peek() == "E" {
+            raw = raw + self.next()
+            if self.peek() == "+" or self.peek() == "-" {
+                raw = raw + self.next()
+            }
+            while is_digit(self.peek()) {
+                raw = raw + self.next()
+            }
+        }
+        return conv.to_float(raw)
+    }
+
+    fn expect_word(self, word) {
+        let i = 0
+        while i < len(word) {
+            if self.next() != str.char_at(word, i) {
+                self.error("bad literal, expected " + word)
+            }
+            i = i + 1
+        }
+        return null
+    }
+
+    fn parse_name(self) {
+        let out = ""
+        while is_namech(self.peek()) {
+            out = out + self.next()
+        }
+        if out == "" {
+            self.error("expected a name")
+        }
+        return out
+    }
+
+    fn parse_key(self) {
+        self.skip_inline()
+        if self.peek() == "~" {
+            self.next()
+            self.skip_inline()
+            if self.peek() != "\"" {
+                self.error("semantic key needs a quoted string after ~")
+            }
+            return self.parse_string()
+        }
+        if self.peek() == "\"" {
+            return self.parse_string()
+        }
+        let out = ""
+        while true {
+            let c = self.peek()
+            if c == "" or c == ":" or c == "\n" {
+                return str.trim(out)
+            }
+            out = out + self.next()
+        }
+        return str.trim(out)
+    }
+
+    fn parse_annotation(self) {
+        self.next() // @
+        let name = self.parse_name()
+        let args = null
+        let props = {}
+        self.skip_inline()
+        if self.peek() == "(" {
+            self.next()
+            self.skip_inline()
+            if self.peek() == "\"" {
+                args = self.parse_string()
+                self.skip_inline()
+                if self.peek() != ")" {
+                    self.error("Unclosed annotation args")
+                }
+                self.next()
+            } else {
+                let raw = ""
+                let depth = 1
+                while depth > 0 {
+                    let c = self.next()
+                    if c == "" {
+                        self.error("Unclosed annotation args")
+                    } else if c == "(" {
+                        depth = depth + 1
+                    } else if c == ")" {
+                        depth = depth - 1
+                    }
+                    if depth > 0 {
+                        raw = raw + c
+                    }
+                }
+                args = str.trim(raw)
+            }
+        }
+        self.skip_inline()
+        if self.peek() == "{" {
+            self.next()
+            self.skip_ws()
+            if self.peek() != "}" {
+                while true {
+                    self.skip_ws()
+                    let k = self.parse_name()
+                    self.skip_inline()
+                    if self.peek() != ":" {
+                        self.error("malformed annotation property: expected colon")
+                    }
+                    self.next()
+                    self.skip_inline()
+                    if self.peek() != "\"" {
+                        self.error("malformed annotation property: value must be a string")
+                    }
+                    props[k] = self.parse_string()
+                    self.skip_ws()
+                    let c = self.peek()
+                    if c == "," {
+                        self.next()
+                        self.skip_ws()
+                        if self.peek() == "}" {
+                            self.next()
+                            return {"name": name, "args": args, "properties": props}
+                        }
+                    } else if c == "}" {
+                        self.next()
+                        return {"name": name, "args": args, "properties": props}
+                    } else {
+                        self.error("Unclosed annotation properties")
+                    }
+                }
+            } else {
+                self.next()
+            }
+        }
+        return {"name": name, "args": args, "properties": props}
+    }
+
+    fn parse_value(self) {
+        self.skip_ws()
+        let c = self.peek()
+        if c == "\"" {
+            return as_any(self.parse_string())
+        }
+        if c == "{" {
+            return as_any(self.parse_object())
+        }
+        if c == "[" {
+            return as_any(self.parse_array())
+        }
+        if c == "@" {
+            self.next()
+            let name = self.parse_name()
+            if name != "synthesize" {
+                self.error("expected a value, found @" + name)
+            }
+            self.skip_ws()
+            if self.peek() != "(" {
+                self.error("Unclosed @synthesize: expected '('")
+            }
+            self.next()
+            self.skip_ws()
+            if self.peek() != "\"" {
+                self.error("@synthesize needs a quoted description")
+            }
+            let desc = self.parse_string()
+            self.skip_ws()
+            if self.peek() != ")" {
+                self.error("Unclosed @synthesize: expected ')'")
+            }
+            self.next()
+            return as_any({"$synthesize": desc})
+        }
+        if c == "-" or is_digit(c) {
+            return as_any(self.parse_number())
+        }
+        if c == "t" {
+            self.expect_word("true")
+            return as_any(true)
+        }
+        if c == "f" {
+            self.expect_word("false")
+            return as_any(false)
+        }
+        if c == "n" {
+            self.expect_word("null")
+            return as_any(null)
+        }
+        self.error("expected a value")
+        return as_any(null)
+    }
+
+    // A node is a bare value plus optional metadata (SPEC 3).
+    fn parse_node(self) {
+        let bare = self.parse_value()
+        let confidence = null
+        let annotations = []
+        while true {
+            self.skip_inline()
+            let c = self.peek()
+            if c == "~" {
+                self.next()
+                self.skip_inline()
+                let num = self.parse_number()
+                if confidence != null {
+                    self.error("duplicate confidence on one node")
+                }
+                if num < 0.0 or num > 1.0 {
+                    self.error("confidence outside [0.0, 1.0]: " + num)
+                }
+                confidence = num
+            } else if c == "@" {
+                annotations.push(self.parse_annotation())
+            } else {
+                return {"bare": bare, "confidence": confidence, "annotations": annotations}
+            }
+        }
+        return {"bare": bare, "confidence": confidence, "annotations": annotations}
+    }
+
+    fn parse_object(self) {
+        self.next() // {
+        let m = {}
+        self.skip_ws()
+        if self.peek() == "}" {
+            self.next()
+            return m
+        }
+        while true {
+            self.skip_ws()
+            let key = self.parse_key()
+            if str.char_at(key, 0) == "$" {
+                self.error("keys beginning with $ are reserved")
+            }
+            if has_key(m, key) {
+                self.error("Duplicate key: " + key)
+            }
+            self.skip_ws()
+            if self.peek() != ":" {
+                self.error("expected colon after key")
+            }
+            self.next()
+            let node = self.parse_node()
+            m[key] = project(node)
+            self.skip_ws()
+            let c = self.peek()
+            if c == "," {
+                self.next()
+                self.skip_ws()
+                if self.peek() == "}" {
+                    self.next()
+                    return m
+                }
+            } else if c == "}" {
+                self.next()
+                return m
+            } else if c == "" {
+                self.error("Unclosed object: expected ',' or '}'")
+            } else {
+                self.error("Unclosed object: expected ',' or '}' after key")
+            }
+        }
+        return m
+    }
+
+    fn parse_array(self) {
+        self.next() // [
+        let a = []
+        self.skip_ws()
+        if self.peek() == "]" {
+            self.next()
+            return a
+        }
+        while true {
+            self.skip_ws()
+            let node = self.parse_node()
+            a.push(project(node))
+            self.skip_ws()
+            let c = self.peek()
+            if c == "," {
+                self.next()
+                self.skip_ws()
+                if self.peek() == "]" {
+                    self.next()
+                    return a
+                }
+            } else if c == "]" {
+                self.next()
+                return a
+            } else if c == "" {
+                self.error("Unclosed array: expected ',' or ']'")
+            } else {
+                self.error("Unclosed array: expected ',' or ']'")
+            }
+        }
+        return a
+    }
+}
+
+// ---------------------------------------------------------------- helpers
+
+fn is_digit(c) {
+    return c == "0" or c == "1" or c == "2" or c == "3" or c == "4" or c == "5" or c == "6" or c == "7" or c == "8" or c == "9"
+}
+
+fn is_namech(c) {
+    if is_digit(c) {
+        return true
+    }
+    if c == "_" or c == "-" {
+        return true
+    }
+    let lower = "abcdefghijklmnopqrstuvwxyz"
+    let upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let i = 0
+    while i < len(lower) {
+        if str.char_at(lower, i) == c or str.char_at(upper, i) == c {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn has_key(m, k) {
+    return collections.includes(collections.keys(m), k)
+}
+
+fn index_of(xs, x) {
+    let i = 0
+    while i < len(xs) {
+        if xs[i] == x {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// Clamp a value to Any so heterogeneous branches type-check.
+fn as_any(v) {
+    return v
+}
+
+// The one projection rule (SPEC 6): no metadata -> bare value; else a wrapper.
+fn project(node) {
+    let anns = node["annotations"]
+    if node["confidence"] == null and len(anns) == 0 {
+        return as_any(node["bare"])
+    }
+    let w = {"$value": node["bare"]}
+    if node["confidence"] != null {
+        w["$confidence"] = node["confidence"]
+    }
+    if len(anns) > 0 {
+        w["$annotations"] = anns
+    }
+    return as_any(w)
+}
+
+// ---------------------------------------------------------------- document
+
+pub fn parse(src) {
+    let p = Parser::new(src)
+    let version = "1.0"
+    let root = {}
+    let section_names = []
+    let section_values = []
+    let current = root
+    let pending = []
+    p.skip_ws()
+    while p.peek() != "" {
+        let c = p.peek()
+        if c == "@" {
+            let ann = p.parse_annotation()
+            if ann["name"] == "caison" or ann["name"] == "cson" {
+                if ann["args"] != null {
+                    version = ann["args"]
+                } else if has_key(ann["properties"], "version") {
+                    version = ann["properties"]["version"]
+                }
+            } else {
+                pending.push(ann)
+            }
+        } else if c == "[" {
+            p.next()
+            let name = ""
+            while p.peek() != "]" and p.peek() != "" and p.peek() != "\n" {
+                name = name + p.next()
+            }
+            if p.peek() != "]" {
+                p.error("Unclosed section: expected ']'")
+            }
+            p.next()
+            name = str.trim(name)
+            if name == "" {
+                p.error("empty section name")
+            }
+            let nc = p.peek()
+            if nc != "" and nc != "\n" {
+                p.error("expected newline after section header")
+            }
+            let idx = index_of(section_names, name)
+            if idx < 0 {
+                let m = {}
+                section_names.push(name)
+                section_values.push(m)
+                root[name] = m
+                current = m
+            } else {
+                current = section_values[idx]
+            }
+        } else {
+            let key = p.parse_key()
+            p.skip_inline()
+            if p.peek() != ":" {
+                p.error("expected colon after key")
+            }
+            p.next()
+            let node = p.parse_node()
+            if len(pending) > 0 {
+                let anns = node["annotations"]
+                for a in pending {
+                    anns.push(a)
+                }
+                pending = []
+            }
+            if has_key(current, key) {
+                p.error("Duplicate key: " + key)
+            }
+            current[key] = project(node)
+        }
+        p.skip_ws()
+    }
+    if len(pending) > 0 {
+        p.error("dangling annotation with no following node")
+    }
+    return {"version": version, "value": root}
+}
+
+// ---------------------------------------------------------------- demo
+
+fn sample_doc() {
+    return "# caison-native demo: every primitive in one document\n@caison { version: \"1.0\" }\n\nname: \"avalanche\"\nport: 8080 @wip { owner: \"foreman\" }\ntemperature: 21.5 ~0.8\nratio: 0.5 @note ~0.9\n~\"billing or refund issues\": \"route to support\"\naccent: @synthesize(\"a complimentary color to #3366cc\")\ntags: [1 ~0.5, \"x\" @note, 2]\nnested: { host: \"localhost\" ~0.9, port: 8080, }\n\n[server]\nhost: \"localhost\"\nretries: 3\n"
+}
+
+fn main() {
+    let doc = parse(sample_doc())
+    print("caison " + doc["version"])
+    print(json.stringify(doc["value"]))
+    return null
+}

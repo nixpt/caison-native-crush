@@ -1,0 +1,67 @@
+// conformance_crush.crush -- run the CAISON conformance corpus against caison_native.crush
+//
+//   crush-run run -L . --fs --fs-root /workspace/projects/crush-workspace/caison \
+//       --max-steps 50000000 conformance_crush.crush < /dev/null
+//
+// Mirrors conformance/README.md: every valid vector must parse and project to
+// its .expected.json; every invalid vector must be rejected with the
+// substring in its .error file.
+import caison_native { parse }
+
+fn main() {
+    let base = "conformance"
+    let pass = 0
+    let fail = 0
+
+    for f in fs.list(base + "/valid") {
+        if str.contains(f, ".caison") {
+            let src = fs.cat(base + "/valid/" + f)
+            let exp = fs.cat(base + "/valid/" + str.replace(f, ".caison", ".expected.json"))
+            try {
+                let have = json.parse(json.stringify(parse(src)["value"]))
+                let want = json.parse(exp)
+                if have == want {
+                    print("PASS valid   " + f)
+                    pass = pass + 1
+                } else {
+                    print("FAIL valid   " + f + ": projection mismatch")
+                    print("  want " + json.stringify(want))
+                    print("  got  " + json.stringify(have))
+                    fail = fail + 1
+                }
+            } catch e {
+                print("FAIL valid   " + f + ": threw " + e)
+                fail = fail + 1
+            }
+        }
+    }
+
+    for f in fs.list(base + "/invalid") {
+        if str.contains(f, ".caison") {
+            let src = fs.cat(base + "/invalid/" + f)
+            let want_err = str.trim(fs.cat(base + "/invalid/" + str.replace(f, ".caison", ".error")))
+            try {
+                parse(src)
+                print("FAIL invalid " + f + ": parsed but should reject")
+                fail = fail + 1
+            } catch e {
+                if str.contains(e, want_err) {
+                    print("PASS invalid " + f)
+                    pass = pass + 1
+                } else {
+                    print("FAIL invalid " + f + ": '" + e + "' lacks '" + want_err + "'")
+                    fail = fail + 1
+                }
+            }
+        }
+    }
+
+    print("----")
+    print("passed " + pass + ", failed " + fail)
+    if fail > 0 {
+        throw "conformance failures"
+    }
+    return null
+}
+
+main()
