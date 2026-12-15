@@ -1,6 +1,6 @@
 # caison-native-crush
 
-A native [CAISON](../caison/SPEC.md) parser written in pure Crush, packaged as a
+A native [CAISON](https://github.com/nixpt/caison/blob/main/SPEC.md) parser written in pure Crush, packaged as a
 capsule. Zero capabilities: standard library only.
 
 It parses CAISON into native Crush values (maps, arrays, strings, floats, bools,
@@ -9,14 +9,14 @@ null) and projects to JSON with `json.stringify`.
 ## API
 
 ```crush
-import caison_native { parse, parse_all }
+import caison_native { parse }
 
 let doc = parse(fs.read("card.caison"))["value"]   // {"version": "1.0", "value": <projection>}
-let docs = parse_all(text)                          // one entry per document
 ```
 
-- `parse(text)` -> `{version, value}`: the first document plus its `@caison` version.
-- `parse_all(text)` -> an array of `{version, value}`.
+- `parse(text)` -> `{version, value}`: the document plus its `@caison` version.
+
+The CAISON spec defines one document per text, so there is no multi-document API.
 
 ## Supported
 
@@ -41,3 +41,7 @@ Runs the language-neutral conformance corpus of the CAISON repo
 (`CAISON_REPO=`, default `../caison`) -- every valid vector must project to its
 `.expected.json`, every invalid one must be rejected with the substring in its
 `.error` file -- then `crush-pkg check`.
+
+## License
+
+MIT OR Apache-2.0, at your option. See LICENSE-MIT and LICENSE-APACHE.

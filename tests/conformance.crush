@@ -1,6 +1,6 @@
 // conformance_crush.crush -- run the CAISON conformance corpus against caison_native.crush
 //
-//   crush-run run -L . --fs --fs-root /workspace/projects/crush-workspace/caison \
+//   crush-run run -L . --fs --fs-root ../caison \
 //       --max-steps 50000000 conformance_crush.crush < /dev/null
 //
 // Mirrors conformance/README.md: every valid vector must parse and project to

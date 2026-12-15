@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-CRUSH_RUN="${CRUSH_RUN:-/workspace/bin/release/crush-run}"
-CRUSH_PKG="${CRUSH_PKG:-/workspace/bin/release/crush-pkg}"
+CRUSH_RUN="${CRUSH_RUN:-crush-run}"
+CRUSH_PKG="${CRUSH_PKG:-crush-pkg}"
 CAISON_REPO="${CAISON_REPO:-$ROOT/../caison}"
 
 CAPS="$("$CRUSH_RUN" caps "$ROOT/src/caison_native.crush")"
