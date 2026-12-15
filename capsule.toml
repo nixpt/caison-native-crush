@@ -1,6 +1,6 @@
 [capsule]
 name = "caison_native"
-version = "0.1.0"
+version = "0.1.1"
 description = "Native CAISON parser in pure Crush (zero capabilities): block/flow collections, semantic keys, confidence, annotations, synthesized values."
 entry = "src/caison_native.crush"
 language = "crush"
