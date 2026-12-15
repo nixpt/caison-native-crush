@@ -8,8 +8,9 @@
 // one parses into native Crush values and projects with json.stringify:
 //   parse(src) -> {"version": "1.0", "value": <projection>}
 //
-// Run a document:   crush-run run -L . caison_native.crush --cap io.print
-// The embedded demo at the bottom prints its own projection.
+// Library only, zero capabilities: import it and call parse(src). It has no
+// entry point and does not print; see tests/conformance.crush for usage:
+//   import caison_native { parse }   (crush-run run -L src your_script.crush)
 
 struct Parser { src: String, pos: Int, n: Int }
 
@@ -568,17 +569,4 @@ pub fn parse(src) {
         p.error("dangling annotation with no following node")
     }
     return {"version": version, "value": root}
-}
-
-// ---------------------------------------------------------------- demo
-
-fn sample_doc() {
-    return "# caison-native demo: every primitive in one document\n@caison { version: \"1.0\" }\n\nname: \"avalanche\"\nport: 8080 @wip { owner: \"foreman\" }\ntemperature: 21.5 ~0.8\nratio: 0.5 @note ~0.9\n~\"billing or refund issues\": \"route to support\"\naccent: @synthesize(\"a complimentary color to #3366cc\")\ntags: [1 ~0.5, \"x\" @note, 2]\nnested: { host: \"localhost\" ~0.9, port: 8080, }\n\n[server]\nhost: \"localhost\"\nretries: 3\n"
-}
-
-fn main() {
-    let doc = parse(sample_doc())
-    print("caison " + doc["version"])
-    print(json.stringify(doc["value"]))
-    return null
 }
