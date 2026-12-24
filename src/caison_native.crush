@@ -107,6 +107,23 @@ impl Parser {
                     out = out + "\\"
                 } else if e == "/" {
                     out = out + "/"
+                } else if e == "u" {
+                    // SPEC 2.3: a UTF-16 code unit; outside the BMP, a surrogate pair.
+                    let cu = self.parse_hex4()
+                    if cu >= 56320 and cu <= 57343 {
+                        self.error("lone low surrogate in \\u escape")
+                    }
+                    if cu >= 55296 and cu <= 56319 {
+                        if self.next() != "\\" or self.next() != "u" {
+                            self.error("lone high surrogate: expected a \\u low surrogate after it")
+                        }
+                        let lo = self.parse_hex4()
+                        if lo < 56320 or lo > 57343 {
+                            self.error("lone high surrogate: the next \\u is not a low surrogate")
+                        }
+                        cu = 65536 + (cu - 55296) * 1024 + (lo - 56320)
+                    }
+                    out = out + conv.chr(cu)
                 } else {
                     self.error("bad escape: \\" + e)
                 }
@@ -115,6 +132,21 @@ impl Parser {
             }
         }
         return out
+    }
+
+    // The four hex digits of a \\u escape, as a number.
+    fn parse_hex4(self) {
+        let digits = ""
+        let i = 0
+        while i < 4 {
+            let h = self.next()
+            if not is_hex(h) {
+                self.error("bad \\u escape: expected four hex digits")
+            }
+            digits = digits + h
+            i = i + 1
+        }
+        return conv.parse_int(digits, 16)
     }
 
     // All CAISON numbers are IEEE-754 doubles (SPEC 2.3).
@@ -436,6 +468,28 @@ fn is_digit(c) {
     return c == "0" or c == "1" or c == "2" or c == "3" or c == "4" or c == "5" or c == "6" or c == "7" or c == "8" or c == "9"
 }
 
+fn is_hex(c) {
+    if c == "" {
+        return false
+    }
+    return is_digit(c) or str.contains("abcdefABCDEF", c)
+}
+
+// SPEC 5: a section name is letters, digits, '_', '-' and '.'. Letters are
+// Unicode alphabetic; this rejects ASCII punctuation and spaces, so `[1, 2]`
+// is an error and `[café]` is a section.
+fn section_name_ok(name) {
+    let bad = " \t!\"#$%&'()*+,/:;<=>?@[\\]^`{|}~"
+    let i = 0
+    while i < len(name) {
+        if str.contains(bad, str.char_at(name, i)) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
 fn is_namech(c) {
     if is_digit(c) {
         return true
@@ -529,6 +583,9 @@ pub fn parse(src) {
             if name == "" {
                 p.error("empty section name")
             }
+            if not section_name_ok(name) {
+                p.error("bad section name '" + name + "': use letters, digits, '_', '-' and '.'")
+            }
             let nc = p.peek()
             if nc != "" and nc != "\n" {
                 p.error("expected newline after section header")
@@ -543,6 +600,8 @@ pub fn parse(src) {
             } else {
                 current = section_values[idx]
             }
+        } else if c == "{" {
+            p.error("a top-level braced object is not CAISON: write key: value pairs")
         } else {
             let key = p.parse_key()
             p.skip_inline()
