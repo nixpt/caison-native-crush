@@ -1,0 +1,48 @@
+// sections.crush -- section-name checks that do not need the conformance corpus.
+//
+//   crush-run run -L src tests/sections.crush < /dev/null
+import caison_native { parse }
+
+fn accepts(src, msg) {
+    try {
+        parse(src)
+        print("PASS " + msg)
+        return 0
+    } catch e {
+        print("FAIL " + msg + ": threw " + e)
+        return 1
+    }
+}
+
+fn refuses(src, msg) {
+    try {
+        parse(src)
+        print("FAIL " + msg + ": accepted")
+        return 1
+    } catch e {
+        print("PASS " + msg)
+        return 0
+    }
+}
+
+fn main() {
+    let fail = 0
+    fail = fail + accepts("[café]\nx: 1\n", "non-ASCII section name [café]")
+    fail = fail + accepts("[naïve.wörld]\nx: 1\n", "non-ASCII dotted section name")
+    fail = fail + accepts("[a.b-c_1]\nx: 1\n", "ASCII section name with . - _")
+    fail = fail + refuses("[a b]\nx: 1\n", "space in a section name")
+    fail = fail + refuses("[café!]\nx: 1\n", "punctuation after non-ASCII text")
+    let v = parse("[café]\nx: \"v\"\n")["value"]
+    if json.stringify(v) == json.stringify({"café": {"x": "v"}}) {
+        print("PASS [café] projects to a café map")
+    } else {
+        print("FAIL [café] projection: " + json.stringify(v))
+        fail = fail + 1
+    }
+    if fail > 0 {
+        throw "sections: " + conv.to_str(fail) + " failed"
+    }
+    print("all section tests passed")
+}
+
+main()

@@ -480,12 +480,16 @@ fn is_hex(c) {
 // is an error and `[café]` is a section.
 fn section_name_ok(name) {
     let bad = " \t!\"#$%&'()*+,/:;<=>?@[\\]^`{|}~"
+    // char_at gives "" past the end; stop there, not at len(name), which counts
+    // bytes on crush <= 0.14 (and str.contains(bad, "") is true).
     let i = 0
-    while i < len(name) {
-        if str.contains(bad, str.char_at(name, i)) {
+    let c = str.char_at(name, 0)
+    while c != "" {
+        if str.contains(bad, c) {
             return false
         }
         i = i + 1
+        c = str.char_at(name, i)
     }
     return true
 }
